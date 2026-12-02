@@ -25,9 +25,9 @@
 
 ```mermaid
 flowchart LR
-    P["doc.pdf<br/>(N페이지)"] --> P0["doc_0000.png"]
-    P --> P1["doc_0001.png"]
-    P --> PN["doc_000N.png"]
+    P["doc.pdf<br/>(N페이지)"] --> P0["doc_page_1.png"]
+    P --> P1["doc_page_2.png"]
+    P --> PN["doc_page_N.png"]
     P0 --> DU["각 페이지 → 데이터 유닛"]
     P1 --> DU
     PN --> DU
@@ -40,7 +40,7 @@ flowchart LR
 | --- | --- |
 | 대상 확장자 | `.pdf` (허용: image=`.jpg/.jpeg/.png/.pdf`) |
 | 출력 형식 | `png`(기본) 또는 `jpg` |
-| 페이지 파일명 | `{원본stem}_{페이지번호:04d}.{ext}` |
+| 페이지 파일명 | `{원본stem}_page_{페이지번호}.{ext}`, 번호는 1부터 (SYN-5331) |
 | DPI → 확대 배율 | `zoom = dpi / 72.0` (`pymupdf.Matrix(zoom, zoom)`) |
 
 ---
@@ -158,7 +158,8 @@ flowchart TD
 | `title` / `author` / `subject` / `creator` / `producer` | PDF 메타(존재 시) |
 | `creation_date` / `modification_date` | PDF 메타(존재 시) |
 | `page_width` / `page_height` | 첫 페이지 크기 |
-| `page_count` / `page_index` | 총 페이지 수 / 현재 페이지(1부터) |
+| `total_pages` / `page_number` | 총 페이지 수 / 현재 페이지(1부터). SYN-5331 필수 메타 |
+| `page_count` / `page_index` | `total_pages` / `page_number` 와 같은 값. 기존 소비자(markdown export 등)를 위해 유지 |
 | `dpi` / `output_format` | 렌더링 설정 |
 | `groups` | `group_name` 지정 시 (선택) |
 

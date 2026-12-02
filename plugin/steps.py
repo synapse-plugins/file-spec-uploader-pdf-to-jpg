@@ -115,6 +115,8 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
                             'origin_file_format': 'pdf',
                             'origin_pdf_path': str(file_path),
                             **pdf_metadata,
+                            'total_pages': page_count,
+                            'page_number': i + 1,
                             'page_count': page_count,
                             'page_index': i + 1,
                             'dpi': dpi,
@@ -243,7 +245,7 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
                         page = doc[i]
                         pix = page.get_pixmap(matrix=matrix)
 
-                        page_filename = f'{stem}_{i:04d}{ext}'
+                        page_filename = f'{stem}_page_{i + 1}{ext}'
                         page_path = output_dir / page_filename
 
                         if pil_format == 'png':
