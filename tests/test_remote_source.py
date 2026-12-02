@@ -56,9 +56,13 @@ def test_pdf_source_renders_every_page_locally(source_root) -> None:
     try:
         assert result.success, result.error
         pages = [entry['files']['image_1'] for entry in context.organized_files]
-        assert [p.name for p in pages] == ['doc_0000.jpg', 'doc_0001.jpg']
+        # SYN-5331: '{원본파일명}_page_{index#}.파일포맷', 번호는 1부터 (SYN-8335)
+        assert [p.name for p in pages] == ['doc_page_1.jpg', 'doc_page_2.jpg']
         assert all(isinstance(p, Path) and p.stat().st_size > 0 for p in pages)
-        assert [entry['meta']['page_index'] for entry in context.organized_files] == [1, 2]
+        metas = [entry['meta'] for entry in context.organized_files]
+        # SYN-5331 필수 메타 total_pages·page_number. page_count·page_index 는 기존 소비자를 위해 유지한다.
+        assert [(m['total_pages'], m['page_number']) for m in metas] == [(2, 1), (2, 2)]
+        assert [(m['page_count'], m['page_index']) for m in metas] == [(2, 1), (2, 2)]
         if not isinstance(source_root, os.PathLike):
             assert [p.name for p in source_root.rglob('*') if p.is_file()] == ['doc.pdf']
     finally:
