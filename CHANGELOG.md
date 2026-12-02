@@ -5,6 +5,15 @@
 
 ## [Unreleased]
 
+## [2.2.8] - 2026-12-02
+
+### Fixed
+- SMB 등 원격 스토리지를 소스로 쓰면 `argument should be a str or an os.PathLike object where __fspath__ returns a str, not 'SMBPath'` 로 실패하던 문제를 고친다 (SYN-8196). 원격 스토리지의 경로 객체(UPath)는 `os.PathLike` 가 아닌데 플러그인이 `Path(...)` 로 감쌌다. 이제 같은 입력이면 SMB 소스와 file_system 소스의 결과가 같다.
+  - 확장자는 경로 객체의 `.suffix` 로 판별한다.
+  - 원격 소스는 임시 디렉터리로 스트리밍 복사(8MB 청크)한 뒤 PyMuPDF 에 넘기고, 처리가 끝나면 지운다. file_system 소스는 지금처럼 복사 없이 그 경로를 쓴다.
+  - 종전에는 확장자 판별을 통과해도 `pymupdf.open('smb://...')` 가 실패해 이미지 0장으로 조용히 넘어갈 수 있었다.
+  - 원격 소스일 때 임시 디렉터리를 로컬 임시 디렉터리에 만든다. 종전 코드는 공유 스토리지 안에 `temp_pdf_images` 를 만들고, 변환 결과를 그 경로 문자열로 쓰려 했다. file_system 소스는 지금처럼 소스 경로 아래에 만든다.
+
 ## [2.2.7] - 2026-11-13
 
 ### Fixed

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +17,26 @@ from synapse_sdk.plugins.actions.upload.steps.validate import ValidateFilesStep
 from synapse_sdk.plugins.steps import BaseStep, StepResult
 
 from plugin.log_messages import PdfLogMessageCode
+
+
+@contextmanager
+def _local_file(path: Any, work_dir: Path) -> Iterator[Path]:
+    """Yield a local path for *path*, stream-copying a remote storage path into *work_dir*.
+
+    Remote storage paths (``SMBPath`` and other UPaths) are not ``os.PathLike``,
+    so libraries that open files by name cannot read them directly.
+    """
+    if isinstance(path, os.PathLike):
+        yield Path(path)
+        return
+    fd, name = tempfile.mkstemp(suffix=path.suffix, dir=work_dir)
+    local = Path(name)
+    try:
+        with path.open('rb') as src, os.fdopen(fd, 'wb') as dst:
+            shutil.copyfileobj(src, dst, 8 * 1024 * 1024)
+        yield local
+    finally:
+        local.unlink(missing_ok=True)
 
 
 class ExtractPdfImagesStep(BaseStep[UploadContext]):
@@ -44,7 +67,7 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
             for file_path in file_group.get('files', {}).values():
                 if isinstance(file_path, list):
                     file_path = file_path[0] if file_path else None
-                if file_path and Path(file_path).suffix.lower() in self.PDF_EXTENSIONS:
+                if file_path and file_path.suffix.lower() in self.PDF_EXTENSIONS:
                     return False
         return True
 
@@ -69,7 +92,6 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
                     if file_path is None:
                         continue
 
-                    file_path = Path(file_path)
                     if file_path.suffix.lower() not in self.PDF_EXTENSIONS:
                         processed_files.append(file_group)
                         continue
@@ -140,6 +162,8 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
 
     def _create_temp_directory(self, context: UploadContext) -> Path:
         base = context.pathlib_cwd if context.pathlib_cwd else Path(os.getcwd())
+        if not isinstance(base, os.PathLike):
+            return Path(tempfile.mkdtemp(prefix='temp_pdf_images_'))
         temp_dir = base / 'temp_pdf_images'
         temp_dir.mkdir(parents=True, exist_ok=True)
         return temp_dir
@@ -173,7 +197,7 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
 
     def _extract_images(
         self,
-        pdf_path: Path,
+        pdf_path: Any,
         output_dir: Path,
         output_format: str,
         dpi: int,
@@ -184,70 +208,71 @@ class ExtractPdfImagesStep(BaseStep[UploadContext]):
         Returns:
             (list of extracted image paths, PDF metadata dict)
         """
-        try:
-            doc = pymupdf.open(str(pdf_path))
-        except Exception:
-            return [], {}
+        with _local_file(pdf_path, output_dir) as local_pdf:
+            try:
+                doc = pymupdf.open(str(local_pdf))
+            except Exception:
+                return [], {}
 
-        if doc.needs_pass:
-            context.log(
-                'pdf_locked',
-                {'file': pdf_path.name, 'reason': 'password protected'},
-            )
-            context.params.setdefault('filtered_locked_pdfs', []).append(pdf_path.name)
-            doc.close()
-            return [], {}
+            if doc.needs_pass:
+                context.log(
+                    'pdf_locked',
+                    {'file': pdf_path.name, 'reason': 'password protected'},
+                )
+                context.params.setdefault('filtered_locked_pdfs', []).append(pdf_path.name)
+                doc.close()
+                return [], {}
 
-        try:
-            pdf_metadata = self._get_pdf_metadata(doc)
-            total_pages = doc.page_count
+            try:
+                pdf_metadata = self._get_pdf_metadata(doc)
+                total_pages = doc.page_count
 
-            if total_pages == 0:
-                return [], pdf_metadata
+                if total_pages == 0:
+                    return [], pdf_metadata
 
-            ext = f'.{output_format}'
-            pil_format = 'jpeg' if output_format == 'jpg' else 'png'
-            stem = pdf_path.stem
-            zoom = dpi / 72.0
-            matrix = pymupdf.Matrix(zoom, zoom)
+                ext = f'.{output_format}'
+                pil_format = 'jpeg' if output_format == 'jpg' else 'png'
+                stem = pdf_path.stem
+                zoom = dpi / 72.0
+                matrix = pymupdf.Matrix(zoom, zoom)
 
-            extracted_files: list[str] = []
+                extracted_files: list[str] = []
 
-            for i in range(total_pages):
-                try:
-                    page = doc[i]
-                    pix = page.get_pixmap(matrix=matrix)
+                for i in range(total_pages):
+                    try:
+                        page = doc[i]
+                        pix = page.get_pixmap(matrix=matrix)
 
-                    page_filename = f'{stem}_{i:04d}{ext}'
-                    page_path = output_dir / page_filename
+                        page_filename = f'{stem}_{i:04d}{ext}'
+                        page_path = output_dir / page_filename
 
-                    if pil_format == 'png':
-                        pix.save(str(page_path))
-                    else:
-                        pix.pil_save(str(page_path), format='JPEG')
+                        if pil_format == 'png':
+                            pix.save(str(page_path))
+                        else:
+                            pix.pil_save(str(page_path), format='JPEG')
 
-                    extracted_files.append(str(page_path))
+                        extracted_files.append(str(page_path))
 
-                    if (i + 1) % 50 == 0:
-                        progress = ((i + 1) / total_pages) * 100
-                        context.log(
-                            'pdf_image_extraction_progress',
-                            {'file': pdf_path.name, 'pages': i + 1, 'progress': f'{progress:.1f}%'},
-                        )
+                        if (i + 1) % 50 == 0:
+                            progress = ((i + 1) / total_pages) * 100
+                            context.log(
+                                'pdf_image_extraction_progress',
+                                {'file': pdf_path.name, 'pages': i + 1, 'progress': f'{progress:.1f}%'},
+                            )
 
-                except Exception:
-                    continue
+                    except Exception:
+                        continue
 
-            context.log(
-                'pdf_images_extracted',
-                {'file': pdf_path.name, 'total_images': len(extracted_files)},
-            )
-            return extracted_files, pdf_metadata
+                context.log(
+                    'pdf_images_extracted',
+                    {'file': pdf_path.name, 'total_images': len(extracted_files)},
+                )
+                return extracted_files, pdf_metadata
 
-        except Exception:
-            return [], {}
-        finally:
-            doc.close()
+            except Exception:
+                return [], {}
+            finally:
+                doc.close()
 
 
 class ValidateExtractedFilesStep(ValidateFilesStep):
